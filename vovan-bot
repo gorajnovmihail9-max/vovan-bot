@@ -19,7 +19,7 @@ from telegram.ext import (
     ConversationHandler,
 )
 
-TOKEN = os.environ["BOT_TOKEN"]
+TOKEN = os.environ["8681362491:AAGdfNaFG40U-A6fmBjC074fKifJU-h-tcA"]
 URL = os.environ["PUBLIC_URL"]
 PORT = int(os.environ.get("PORT", "10000"))
 
