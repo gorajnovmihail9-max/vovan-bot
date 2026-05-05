@@ -1,0 +1,96 @@
+import os
+import asyncio
+import html
+from http import HTTPStatus
+
+import uvicorn
+from asgiref.wsgi import WsgiToAsgi
+from flask import Flask, Response, abort, make_response, request
+from telegram import Update
+from telegram.constants import ParseMode
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    ContextTypes,
+    ExtBot,
+    MessageHandler,
+    TypeHandler,
+    filters,
+    ConversationHandler,
+)
+
+TOKEN = os.environ["BOT_TOKEN"]
+URL = os.environ["PUBLIC_URL"]
+PORT = int(os.environ.get("PORT", "10000"))
+
+ASK_PROBLEM, ASK_OFFER = range(2)
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("чем помочь тебе? ")
+    return ASK_PROBLEM
+
+async def got_problem(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data["problem"] = update.message.text
+    await update.message.reply_text("что предложишь в замен? ")
+    return ASK_OFFER
+
+async def got_offer(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data["offer"] = update.message.text
+    await update.message.reply_text("зафиксировал, порешаем")
+    return ConversationHandler.END
+
+async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("диалог сброшен")
+    return ConversationHandler.END
+
+async def main():
+    application = (
+        Application.builder()
+        .token(TOKEN)
+        .updater(None)
+        .build()
+    )
+
+    conv = ConversationHandler(
+        entry_points=[CommandHandler("start", start)],
+        states={
+            ASK_PROBLEM: [MessageHandler(filters.TEXT & ~filters.COMMAND, got_problem)],
+            ASK_OFFER: [MessageHandler(filters.TEXT & ~filters.COMMAND, got_offer)],
+        },
+        fallbacks=[CommandHandler("cancel", cancel)],
+    )
+
+    application.add_handler(conv)
+
+    flask_app = Flask(__name__)
+
+    @flask_app.post("/telegram")
+    async def telegram_webhook() -> Response:
+        await application.update_queue.put(
+            Update.de_json(data=request.json, bot=application.bot)
+        )
+        return Response(status=HTTPStatus.OK)
+
+    @flask_app.get("/healthcheck")
+    async def health() -> Response:
+        response = make_response("ok", HTTPStatus.OK)
+        response.mimetype = "text/plain"
+        return response
+
+    await application.initialize()
+    await application.bot.set_webhook(url=f"{URL}/telegram", allowed_updates=Update.ALL_TYPES)
+    await application.start()
+
+    server = uvicorn.Server(
+        config=uvicorn.Config(
+            app=WsgiToAsgi(flask_app),
+            host="0.0.0.0",
+            port=PORT,
+            use_colors=False,
+        )
+    )
+
+    await server.serve()
+
+if __name__ == "__main__":
+    asyncio.run(main())
